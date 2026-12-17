@@ -487,3 +487,86 @@ func TestMetrics_RedisErrorOnSetReadFailure(t *testing.T) {
 	defer metrics.mu.Unlock()
 	require.Contains(t, metrics.redisErrOps, "read", "Set read failure must be tagged op=read")
 }
+
+// A caller canceled after its loader returned must not be counted as a Redis
+// failure: the write-back never reaches Redis.
+func TestMetrics_NoRedisErrorWhenCallerCanceledBeforeWriteBack(t *testing.T) {
+	t.Parallel()
+	skipIfNoRedis(t)
+
+	open := func(t *testing.T) (*redcache.Cache, *redcache.Conn, *capturingMetrics) {
+		t.Helper()
+		metrics := &capturingMetrics{}
+		conn, err := redcache.Open(
+			rueidis.ClientOption{InitAddress: addr},
+			redcache.WithLockTTL(time.Minute),
+			redcache.WithMetrics(metrics),
+		)
+		require.NoError(t, err)
+		t.Cleanup(conn.Close)
+		return redcache.New(conn, redcache.StringCodec{}), conn, metrics
+	}
+	// The lock must be released before the call returns, not left to expire.
+	requireAbsent := func(t *testing.T, conn *redcache.Conn, keys ...string) {
+		t.Helper()
+		n, err := conn.Client().Do(t.Context(), conn.Client().B().Exists().Key(keys...).Build()).AsInt64()
+		require.NoError(t, err)
+		require.Zero(t, n, "a canceled write-back must leave no lock or value behind")
+	}
+
+	t.Run("Get", func(t *testing.T) {
+		t.Parallel()
+		cache, conn, metrics := open(t)
+		key := "cancel-writeback:" + uuid.New().String()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		_, err := cache.Get(ctx, time.Minute, key, func(context.Context, string) (string, error) {
+			cancel()
+			return "v", nil
+		})
+
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, metrics.ops())
+		requireAbsent(t, conn, key)
+	})
+
+	t.Run("Set", func(t *testing.T) {
+		t.Parallel()
+		cache, conn, metrics := open(t)
+		key := "cancel-writeback:" + uuid.New().String()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		err := cache.Set(ctx, time.Minute, key, func(context.Context, string) (string, error) {
+			cancel()
+			return "v", nil
+		})
+
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, metrics.ops())
+		requireAbsent(t, conn, key)
+	})
+
+	t.Run("GetMulti", func(t *testing.T) {
+		t.Parallel()
+		cache, conn, metrics := open(t)
+		prefix := "cancel-writeback:" + uuid.New().String()
+		keys := []string{prefix + ":a", prefix + ":b", prefix + ":c"}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		_, err := cache.GetMulti(ctx, time.Minute, keys, func(_ context.Context, missing []string) (map[string]string, error) {
+			cancel()
+			vals := make(map[string]string, len(missing))
+			for _, k := range missing {
+				vals[k] = "v"
+			}
+			return vals, nil
+		})
+
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, metrics.ops())
+		requireAbsent(t, conn, keys...)
+	})
+}

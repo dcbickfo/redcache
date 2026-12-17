@@ -405,6 +405,16 @@ or are canceled before sending. Missing `PTTL` permission can trigger an
 abort. A sustained rate alone cannot identify a server-side `EXEC` abort
 because rueidis also reports `ErrDoCacheAborted` when a connection closes.
 
+A `read`, `lock`, `set`, `del`, or `touch` command that fails because the
+caller's context was canceled or passed its deadline is not counted; the
+error is still returned to the caller. This includes a command that was
+still dialing or waiting on Redis when the caller's deadline passed: the
+two cases look the same to the client. If your callers' deadlines are
+shorter than the client's dial and connection timeouts, an unreachable or
+hung Redis produces no `RedisError`, so alert on your own deadline errors or
+on latency as well. Server errors are counted, and so are dial and
+connection timeouts that fire before the caller's context ends.
+
 Metrics implementations and dashboards that enumerate operation labels need
 to accept `read_fallback`. Unfiltered `redis.errors` alerts include successful
 retries. Exclude `op="read_fallback"` from alerts that count only command

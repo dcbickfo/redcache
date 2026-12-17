@@ -23,7 +23,13 @@ type Metrics interface {
 	// for multi).
 	LoaderErrors(n int64)
 	// RedisError records command failures with op "read", "lock", "set",
-	// "del", or "touch". "read_fallback" counts an attempted uncached retry
+	// "del", or "touch". A command that fails because the caller's context
+	// was canceled or passed its deadline is not counted under these ops;
+	// the error is still returned to the caller. That includes a command
+	// still dialing or waiting on Redis when the deadline passed, so
+	// callers whose deadlines are shorter than the client's dial and
+	// connection timeouts see no RedisError while Redis is unreachable.
+	// "read_fallback" counts an attempted uncached retry
 	// after a clustered cached read aborted. It emits one event per uncached
 	// retry attempt, whether for one key or a batch. A polling Get or
 	// GetMulti can make more than one attempt. The count includes retries

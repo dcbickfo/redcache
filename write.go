@@ -66,7 +66,7 @@ func (rca *cacheAside) setLoop(
 			// CAS Lua errored mid-call; we may still hold the lock. Restore
 			// the prior value (DEL if none) — bestEffortUnlock would wipe a
 			// real prior value captured during acquire.
-			rca.emitRedisError("set")
+			rca.emitRedisCmdError(ctx, "set", err)
 			rca.bestEffortRestore(ctx, key, lockVal, saved)
 			return fmt.Errorf("set key %q: %w", key, err)
 		}
@@ -122,7 +122,7 @@ func (rca *cacheAside) acquireSingleWriteLock(
 	val, rerr = rca.cachedReadValue(ctx, key, val, rerr)
 	(*owned).rememberRead(key, resp)
 	if rerr != nil && !rueidis.IsRedisNil(rerr) {
-		rca.emitRedisError("read")
+		rca.emitRedisCmdError(ctx, "read", rerr)
 		return savedValue{}, false, fmt.Errorf("read key %q: %w", key, rerr)
 	}
 
@@ -163,7 +163,7 @@ func (rca *cacheAside) isWriteLocked(ctx context.Context, key string, owned entr
 		return false, nil
 	}
 	if err != nil {
-		rca.emitRedisError("read")
+		rca.emitRedisCmdError(ctx, "read", err)
 		return false, fmt.Errorf("read key %q: %w", key, err)
 	}
 	return strings.HasPrefix(val, rca.lockPrefix), nil
@@ -282,7 +282,7 @@ func (rca *cacheAside) callSetMultiFn(
 // rollback.
 func (rca *cacheAside) forceSet(ctx context.Context, ttl time.Duration, key, value string) error {
 	if err := rca.client.Do(ctx, rca.client.B().Set().Key(key).Value(wrapEnvelope(value, 0)).Px(ttl).Build()).Error(); err != nil {
-		rca.emitRedisError("set")
+		rca.emitRedisCmdError(ctx, "set", err)
 		return fmt.Errorf("force set key %q: %w", key, err)
 	}
 	return nil
@@ -309,7 +309,7 @@ func (rca *cacheAside) forceSetMulti(ctx context.Context, ttl time.Duration, val
 	for i, resp := range resps {
 		if err := resp.Error(); err != nil {
 			rca.logger.Error("ForceSetMulti key failed", "key", keyOrder[i], "error", err)
-			rca.emitRedisError("set")
+			rca.emitRedisCmdError(ctx, "set", err)
 			if failed == nil {
 				failed = make(map[string]error)
 			}

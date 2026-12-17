@@ -53,11 +53,13 @@
 // # Cardinality
 //
 // redis.errors carries a bounded op attribute. The values read, lock, set,
-// del, and touch report command failures. The value read_fallback counts an
-// attempted uncached retry after a clustered cached read aborted. It emits
-// one event per uncached retry attempt, whether for one key or a batch. A
-// polling Get or GetMulti can make more than one attempt. Exclude
-// op="read_fallback" from alerts that count only command failures.
+// del, and touch report command failures, except a command that fails because
+// the caller's context was canceled or passed its deadline. The value
+// read_fallback counts an attempted uncached retry after a clustered cached
+// read aborted. It emits one event per uncached retry attempt, whether for
+// one key or a batch. A polling Get or GetMulti can make more than one
+// attempt. Exclude op="read_fallback" from alerts that count only command
+// failures.
 //
 // All other counters are emitted without per-key labels. The redcache
 // diagnostics that carry a key (LockLost, RefreshError, RefreshPanicked) would

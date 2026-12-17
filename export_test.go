@@ -18,6 +18,8 @@ var (
 	RestoreValueOrDeleteScriptExec = restoreValueOrDeleteScript.Exec
 	DelScriptRueidisExecMulti      = delKeyLua.Lua.ExecMulti
 	DelScriptExecMulti             = delKeyLua.ExecMulti
+
+	CallerContextEnded = callerContextEnded
 )
 
 func DefaultedMetrics(clientOption rueidis.ClientOption) (Metrics, error) {
