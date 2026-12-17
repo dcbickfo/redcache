@@ -10,16 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `RedisError` no longer fires for `read`, `lock`, `set`, `del`, or `touch`
-  when the command failed because the caller's context was canceled or passed
-  its deadline. Before, a `GetMulti` whose caller was canceled after the
-  loader returned counted one `set` error per key while Redis was healthy.
-  The error is still returned to the caller. `read_fallback` is unchanged.
-  A command that was still dialing or waiting on Redis when the caller's
-  deadline passed is no longer counted either. If your callers' deadlines
-  are shorter than the client's dial and connection timeouts, an unreachable
-  or hung Redis no longer shows up in `RedisError`; see the README Metrics
-  section. Server errors are still counted, and so are dial and connection
-  timeouts that fire before the caller's context ends.
+  when the command failed because the caller canceled its context. Before, a
+  `GetMulti` whose caller was canceled after the loader returned counted one
+  `set` error per key while Redis was healthy. The error is still returned
+  to the caller. A command that fails because the caller's deadline passed
+  is still counted, and `read_fallback` is unchanged. A cancellation that
+  interrupts a command still dialing or waiting on Redis is not counted
+  either.
 
 ## [v0.4.2] - 2026-11-24
 

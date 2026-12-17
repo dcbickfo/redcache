@@ -19,7 +19,7 @@ var (
 	DelScriptRueidisExecMulti      = delKeyLua.Lua.ExecMulti
 	DelScriptExecMulti             = delKeyLua.ExecMulti
 
-	CallerContextEnded = callerContextEnded
+	CallerCanceled = callerCanceled
 )
 
 func DefaultedMetrics(clientOption rueidis.ClientOption) (Metrics, error) {

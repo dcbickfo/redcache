@@ -109,7 +109,7 @@ func expiredCtx(t *testing.T) context.Context {
 }
 
 // dialTimeoutErr returns the error net reports for a connect that timed out.
-// It matches context.DeadlineExceeded although no context ended.
+// It matches context.DeadlineExceeded.
 func dialTimeoutErr(t *testing.T) error {
 	t.Helper()
 	// The deadline has passed before the dialer tries the address, so nothing is sent.
@@ -141,58 +141,49 @@ func (m *capturingMetrics) ops() []string {
 	return append([]string{}, m.redisErrOps...)
 }
 
-// A command that fails with the caller's own context error is not a Redis
-// failure, so RedisError must not fire for it.
-func TestRedisError_SkipsCallerContextEnd(t *testing.T) {
+// A command that fails because the caller canceled its context is not a
+// Redis failure, so RedisError must not fire for it.
+func TestRedisError_SkipsCallerCancel(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
-		name string
-		ctx  func(*testing.T) context.Context
-		err  error
-	}{
-		{"canceled", canceledCtx, context.Canceled},
-		{"deadline passed", expiredCtx, context.DeadlineExceeded},
-	}
+	reply := redcache.RedisResultForTest(t, rueidis.RedisMessage{}, context.Canceled)
 	redisNil := redcache.RedisResultForTest(t, redcache.RedisMessageForTest(t, '_', 0, nil), nil)
-	for _, tc := range cases {
-		reply := redcache.RedisResultForTest(t, rueidis.RedisMessage{}, tc.err)
-		for _, op := range ctxErrOps(t) {
-			t.Run(tc.name+"/"+op.name, func(t *testing.T) {
-				t.Parallel()
-				cache, metrics := openMetricsTestCache(t, op.client(reply, redisNil))
+	for _, op := range ctxErrOps(t) {
+		t.Run(op.name, func(t *testing.T) {
+			t.Parallel()
+			cache, metrics := openMetricsTestCache(t, op.client(reply, redisNil))
 
-				err := op.run(tc.ctx(t), cache)
+			err := op.run(canceledCtx(t), cache)
 
-				require.ErrorIs(t, err, tc.err)
-				require.Empty(t, metrics.ops())
-			})
-		}
+			require.ErrorIs(t, err, context.Canceled)
+			require.Empty(t, metrics.ops())
+		})
 	}
 }
 
-// Failures that are not the caller's context error stay counted, even when
-// they match context.DeadlineExceeded or arrive on an ended context.
+// Everything else stays counted: a passed deadline (the client dials and waits
+// under the caller's context, so Redis may be the cause), a cancellation that
+// is not the caller's, and a Redis failure that arrives on a canceled context.
 func TestRedisError_CountsRedisFailures(t *testing.T) {
 	t.Parallel()
 
 	const serverError = "OOM command not allowed"
+	liveCtx := func(t *testing.T) context.Context { return t.Context() }
+	errReply := func(err error) rueidis.RedisResult {
+		return redcache.RedisResultForTest(t, rueidis.RedisMessage{}, err)
+	}
 	dialErr := dialTimeoutErr(t)
 	cases := []struct {
 		name  string
 		ctx   func(*testing.T) context.Context
 		reply rueidis.RedisResult
 	}{
-		{
-			"dial timeout on a live context",
-			func(t *testing.T) context.Context { return t.Context() },
-			redcache.RedisResultForTest(t, rueidis.RedisMessage{}, dialErr),
-		},
-		{
-			"dial timeout on a canceled context",
-			canceledCtx,
-			redcache.RedisResultForTest(t, rueidis.RedisMessage{}, dialErr),
-		},
+		{"deadline passed", expiredCtx, errReply(context.DeadlineExceeded)},
+		{"dial timeout on a passed deadline", expiredCtx, errReply(dialErr)},
+		{"dial timeout on a live context", liveCtx, errReply(dialErr)},
+		{"dial timeout on a canceled context", canceledCtx, errReply(dialErr)},
+		{"canceled error on a live context", liveCtx, errReply(context.Canceled)},
+		{"canceled error on a passed deadline", expiredCtx, errReply(context.Canceled)},
 		{
 			"server error on a canceled context",
 			canceledCtx,
@@ -247,7 +238,7 @@ func TestRedisError_CanceledFallbackCountsOnlyTheAttempt(t *testing.T) {
 	})
 }
 
-func TestCallerContextEnded(t *testing.T) {
+func TestCallerCanceled(t *testing.T) {
 	t.Parallel()
 
 	live := t.Context()
@@ -269,17 +260,16 @@ func TestCallerContextEnded(t *testing.T) {
 		{"canceled ctx, deadline error", canceled, context.DeadlineExceeded, false},
 		{"canceled ctx, dial timeout", canceled, dialTimeoutErr(t), false},
 		{"canceled ctx, server error", canceled, serverErr, false},
-		{"expired ctx, deadline error", expired, context.DeadlineExceeded, true},
-		{"expired ctx, wrapped deadline error", expired, fmt.Errorf("read key: %w", context.DeadlineExceeded), true},
-		// A dial cut short by the caller's deadline looks the same as this.
-		{"expired ctx, dial timeout", expired, dialTimeoutErr(t), true},
+		{"expired ctx, deadline error", expired, context.DeadlineExceeded, false},
+		{"expired ctx, wrapped deadline error", expired, fmt.Errorf("read key: %w", context.DeadlineExceeded), false},
+		{"expired ctx, dial timeout", expired, dialTimeoutErr(t), false},
 		{"expired ctx, canceled error", expired, context.Canceled, false},
 		{"expired ctx, server error", expired, serverErr, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, redcache.CallerContextEnded(tc.ctx, tc.err))
+			require.Equal(t, tc.want, redcache.CallerCanceled(tc.ctx, tc.err))
 		})
 	}
 }

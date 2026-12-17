@@ -43,22 +43,20 @@ func (rca *cacheAside) emitRedisError(op string) {
 }
 
 // emitRedisCmdError reports a failed Redis command unless it failed because
-// the caller's own context ended. Such a failure says nothing about Redis.
+// the caller canceled its context. Such a failure cannot be attributed to
+// Redis.
 func (rca *cacheAside) emitRedisCmdError(ctx context.Context, op string, err error) {
-	if callerContextEnded(ctx, err) {
+	if callerCanceled(ctx, err) {
 		return
 	}
 	rca.emitRedisError(op)
 }
 
-// callerContextEnded reports whether err is ctx's own cancellation or deadline
-// error. It requires ctx to have ended because a net dial timeout also matches
-// context.DeadlineExceeded, and that is a Redis failure on a live context.
-// Once ctx's deadline has passed the two cannot be told apart, so a dial or
-// reply the deadline cut short is treated as the caller's.
-func callerContextEnded(ctx context.Context, err error) bool {
-	ctxErr := ctx.Err()
-	return ctxErr != nil && errors.Is(err, ctxErr)
+// callerCanceled reports whether err is the cancellation of ctx. A passed
+// deadline does not qualify: the client dials and waits for replies under ctx,
+// so a deadline error can come from a slow or unreachable Redis.
+func callerCanceled(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
 }
 
 func (rca *cacheAside) emitLockContended(n int) {
