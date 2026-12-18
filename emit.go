@@ -1,6 +1,8 @@
 package redcache
 
 import (
+	"context"
+	"errors"
 	"time"
 )
 
@@ -38,6 +40,23 @@ func (rca *cacheAside) emitRedisError(op string) {
 	if rca.metricsEnabled {
 		rca.metrics.RedisError(op)
 	}
+}
+
+// emitRedisCmdError reports a failed Redis command unless it failed because
+// the caller canceled its context. Such a failure cannot be attributed to
+// Redis.
+func (rca *cacheAside) emitRedisCmdError(ctx context.Context, op string, err error) {
+	if callerCanceled(ctx, err) {
+		return
+	}
+	rca.emitRedisError(op)
+}
+
+// callerCanceled reports whether err is the cancellation of ctx. A passed
+// deadline does not qualify: the client dials and waits for replies under ctx,
+// so a deadline error can come from a slow or unreachable Redis.
+func callerCanceled(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
 }
 
 func (rca *cacheAside) emitLockContended(n int) {

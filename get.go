@@ -187,7 +187,7 @@ func (rca *cacheAside) tryGet(ctx context.Context, ttl time.Duration, key string
 		return cacheReadResult{untracked: untracked}, errNotFound
 	}
 	if err != nil {
-		rca.emitRedisError("read")
+		rca.emitRedisCmdError(ctx, "read", err)
 		return cacheReadResult{}, fmt.Errorf("read key %q: %w", key, err)
 	}
 	if strings.HasPrefix(val, rca.lockPrefix) {
@@ -243,6 +243,12 @@ func (rca *cacheAside) trySetKeyFunc(ctx context.Context, ttl time.Duration, key
 	stopKeepAlive()
 	rca.emitLoaderDuration(time.Since(start))
 	if err == nil {
+		// The caller's context ended while the loader ran. Skip the write-back:
+		// it would fail, and a command that was never sent is not a Redis
+		// failure. The deferred unlock releases the lock.
+		if err = ctx.Err(); err != nil {
+			return "", err
+		}
 		wrapped := wrapEnvelope(val, time.Since(start))
 		if _, err = rca.setWithLock(ctx, ttl, key, valAndLock{val: wrapped, lockVal: lockVal}); err == nil {
 			setVal = true
@@ -265,7 +271,7 @@ func (rca *cacheAside) tryLock(ctx context.Context, key string) (string, error) 
 	if err == nil {
 		return "", fmt.Errorf("lock key %q: %w", key, errLockFailed)
 	}
-	rca.emitRedisError("lock")
+	rca.emitRedisCmdError(ctx, "lock", err)
 	return "", fmt.Errorf("lock key %q: %w", key, err)
 }
 
@@ -273,7 +279,7 @@ func (rca *cacheAside) setWithLock(ctx context.Context, ttl time.Duration, key s
 	resp := setKeyLua.Exec(ctx, rca.client, []string{key}, []string{valLock.lockVal, valLock.val, strconv.FormatInt(ttl.Milliseconds(), 10)})
 	if err := resp.Error(); err != nil {
 		if !rueidis.IsRedisNil(err) {
-			rca.emitRedisError("set")
+			rca.emitRedisCmdError(ctx, "set", err)
 			return "", fmt.Errorf("set key %q: %w", key, err)
 		}
 		rca.emitLockLost(key)

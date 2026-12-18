@@ -12,7 +12,7 @@ import (
 // del removes a key, triggering invalidation on all subscribed clients.
 func (rca *cacheAside) del(ctx context.Context, key string) error {
 	if err := rca.client.Do(ctx, rca.client.B().Del().Key(key).Build()).Error(); err != nil {
-		rca.emitRedisError("del")
+		rca.emitRedisCmdError(ctx, "del", err)
 		return fmt.Errorf("del key %q: %w", key, err)
 	}
 	return nil
@@ -31,7 +31,7 @@ func (rca *cacheAside) delMulti(ctx context.Context, keys ...string) error {
 	for i, resp := range rca.client.DoMulti(ctx, cmds...) {
 		if err := resp.Error(); err != nil {
 			rca.logger.Error("DelMulti key failed", "key", keys[i], "error", err)
-			rca.emitRedisError("del")
+			rca.emitRedisCmdError(ctx, "del", err)
 			first.add(keys[i], err)
 		}
 	}
@@ -45,7 +45,7 @@ func (rca *cacheAside) delMulti(ctx context.Context, keys ...string) error {
 func (rca *cacheAside) touch(ctx context.Context, ttl time.Duration, key string) error {
 	ttlMs := strconv.FormatInt(ttl.Milliseconds(), 10)
 	if err := touchScript.Exec(ctx, rca.client, []string{key}, []string{ttlMs, rca.lockPrefix}).Error(); err != nil {
-		rca.emitRedisError("touch")
+		rca.emitRedisCmdError(ctx, "touch", err)
 		return fmt.Errorf("touch key %q: %w", key, err)
 	}
 	return nil
@@ -68,7 +68,7 @@ func (rca *cacheAside) touchMulti(ctx context.Context, ttl time.Duration, keys .
 	for i, resp := range touchScript.ExecMulti(ctx, rca.client, execs...) {
 		if err := resp.Error(); err != nil {
 			rca.logger.Error("TouchMulti key failed", "key", keys[i], "error", err)
-			rca.emitRedisError("touch")
+			rca.emitRedisCmdError(ctx, "touch", err)
 			first.add(keys[i], err)
 		}
 	}

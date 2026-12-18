@@ -294,7 +294,7 @@ func (rca *cacheAside) readMultiCache(ctx context.Context, ttl time.Duration, ke
 		if rca.shouldRetryCachedRead(err) {
 			aborted = append(aborted, i)
 		} else if err != nil && !rueidis.IsRedisNil(err) {
-			rca.emitRedisError("read")
+			rca.emitRedisCmdError(ctx, "read", err)
 			return nil, fmt.Errorf("read key %q: %w", keys[i], err)
 		}
 	}
@@ -316,7 +316,7 @@ func (rca *cacheAside) retryAbortedReads(ctx context.Context, keys []string, abo
 	}
 	for i, index := range aborted {
 		if _, err := plain[i].ToString(); err != nil && !rueidis.IsRedisNil(err) {
-			rca.emitRedisError("read")
+			rca.emitRedisCmdError(ctx, "read", err)
 			return fmt.Errorf("read key %q: %w", keys[index], errors.Join(resps[index].Error(), err))
 		}
 		resps[index] = plain[i]
@@ -410,6 +410,12 @@ func (rca *cacheAside) trySetMultiKeyFn(
 	if missing := missingKeys(lockVals, vals); len(missing) > 0 {
 		return 0, fmt.Errorf("%w: %q", ErrMissingValue, missing)
 	}
+	// The caller's context ended while the loader ran. Skip the write-back: it
+	// would fail, and a command that was never sent is not a Redis failure.
+	// The deferred unlock releases every lock.
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	// Amortise fn time across returned values for XFetch sampling. Skewed but
 	// better than 0 — slow batches get proportionally more refresh headroom.
 	delta := perValueDelta(time.Since(start), len(vals))
@@ -466,7 +472,7 @@ func (rca *cacheAside) tryLockMulti(ctx context.Context, keys []string) (map[str
 		if err == nil {
 			continue
 		}
-		rca.emitRedisError("lock")
+		rca.emitRedisCmdError(ctx, "lock", err)
 		if !first.add(keys[i], err) {
 			rca.logger.Error("additional tryLockMulti error", "key", keys[i], "error", err)
 		}
@@ -490,13 +496,13 @@ type valAndLock struct {
 // inspectSetResponse classifies one CAS-set response: success, silent
 // lock-lost, or surfaceable error. Parse errors are surfaced so script drift
 // can't trigger an infinite retry loop.
-func (rca *cacheAside) inspectSetResponse(key string, resp rueidis.RedisResult) (bool, error) {
+func (rca *cacheAside) inspectSetResponse(ctx context.Context, key string, resp rueidis.RedisResult) (bool, error) {
 	if err := resp.Error(); err != nil {
 		if rueidis.IsRedisNil(err) {
 			rca.emitLockLost(key)
 			return false, nil
 		}
-		rca.emitRedisError("set")
+		rca.emitRedisCmdError(ctx, "set", err)
 		return false, fmt.Errorf("set key %q: %w", key, err)
 	}
 	val, ierr := resp.AsInt64()
@@ -524,7 +530,7 @@ func (rca *cacheAside) setMultiWithLock(ctx context.Context, ttl time.Duration, 
 	var succeeded []string
 	var firstErr error
 	for i, resp := range setKeyLua.ExecMulti(ctx, rca.client, execs...) {
-		ok, err := rca.inspectSetResponse(keys[i], resp)
+		ok, err := rca.inspectSetResponse(ctx, keys[i], resp)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
