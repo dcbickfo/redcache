@@ -409,7 +409,11 @@ A `read`, `lock`, `set`, `del`, or `touch` command that fails because the
 caller canceled its context is not counted; the error is still returned to
 the caller. A command that fails because the caller's deadline passed is
 counted: the client dials and runs commands under the caller's context, so
-a passed deadline can mean Redis was slow or unreachable. A cancellation
+a passed deadline can mean Redis was slow or unreachable. The exception is
+the write-back after a loader (`Get`, `GetMulti`, `Set`, `SetMulti`): when
+the caller's context ends while the loader runs, the write-back is not sent,
+the call returns the context error and releases its locks, and no
+`RedisError` is recorded. A cancellation
 that interrupts a command still dialing or waiting on Redis is not counted
 either, so if your callers cancel instead of using deadlines, alert on
 latency or on your own errors as well.

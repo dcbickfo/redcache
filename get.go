@@ -243,6 +243,12 @@ func (rca *cacheAside) trySetKeyFunc(ctx context.Context, ttl time.Duration, key
 	stopKeepAlive()
 	rca.emitLoaderDuration(time.Since(start))
 	if err == nil {
+		// The caller's context ended while the loader ran. Skip the write-back:
+		// it would fail, and a command that was never sent is not a Redis
+		// failure. The deferred unlock releases the lock.
+		if err = ctx.Err(); err != nil {
+			return "", err
+		}
 		wrapped := wrapEnvelope(val, time.Since(start))
 		if _, err = rca.setWithLock(ctx, ttl, key, valAndLock{val: wrapped, lockVal: lockVal}); err == nil {
 			setVal = true

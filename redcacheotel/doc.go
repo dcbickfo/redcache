@@ -55,10 +55,12 @@
 // redis.errors carries a bounded op attribute. The values read, lock, set,
 // del, and touch report command failures, except a command that fails because
 // the caller canceled its context. A command that fails because the caller's
-// deadline passed is counted. The value read_fallback counts an attempted
-// uncached retry after a clustered cached read aborted. It emits one event
-// per uncached retry attempt, whether for one key or a batch. A polling Get
-// or GetMulti can make more than one attempt. Exclude op="read_fallback" from
+// deadline passed is counted, except the write-back after a loader: when the
+// caller's context ends while the loader runs, the write-back is not sent and
+// no error is recorded. The value read_fallback counts an attempted uncached
+// retry after a clustered cached read aborted. It emits one event per
+// uncached retry attempt, whether for one key or a batch. A polling Get or
+// GetMulti can make more than one attempt. Exclude op="read_fallback" from
 // alerts that count only command failures.
 //
 // All other counters are emitted without per-key labels. The redcache

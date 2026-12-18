@@ -410,6 +410,12 @@ func (rca *cacheAside) trySetMultiKeyFn(
 	if missing := missingKeys(lockVals, vals); len(missing) > 0 {
 		return 0, fmt.Errorf("%w: %q", ErrMissingValue, missing)
 	}
+	// The caller's context ended while the loader ran. Skip the write-back: it
+	// would fail, and a command that was never sent is not a Redis failure.
+	// The deferred unlock releases every lock.
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	// Amortise fn time across returned values for XFetch sampling. Skewed but
 	// better than 0 — slow batches get proportionally more refresh headroom.
 	delta := perValueDelta(time.Since(start), len(vals))

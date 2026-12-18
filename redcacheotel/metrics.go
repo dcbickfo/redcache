@@ -83,6 +83,7 @@ func NewMetrics(mp metric.MeterProvider) (*Metrics, error) {
 	m.loaderErrors = counter("loader.errors", "Keys whose foreground loader returned an error.")
 	m.redisErrors = counter("redis.errors", "Redis command failures by operation. "+
 		"A command that fails because the caller canceled its context is not counted; one that fails because the caller's deadline passed is. "+
+		"When the caller's context ends while a loader runs, the write-back is not sent and no error is counted. "+
 		"read_fallback counts an attempted uncached retry after a clustered cached read aborted. "+
 		"It emits one event per uncached retry attempt, whether for one key or a batch. A polling Get or GetMulti can make more than one attempt. "+
 		"The count includes retries that fail, return Redis nil, or are canceled before sending. Missing PTTL permission can trigger an abort. "+

@@ -59,6 +59,13 @@ func (rca *cacheAside) setLoop(
 			rca.bestEffortRestore(ctx, key, lockVal, saved)
 			return err
 		}
+		// The caller's context ended while the loader ran. Skip the write-back:
+		// it would fail, and a command that was never sent is not a Redis
+		// failure. Roll back as for a loader error.
+		if err := ctx.Err(); err != nil {
+			rca.bestEffortRestore(ctx, key, lockVal, saved)
+			return err
+		}
 		wrapped := wrapEnvelope(newVal, time.Since(start))
 
 		resp := setWithWriteLockScript.Exec(ctx, rca.client, []string{key}, []string{wrapped, strconv.FormatInt(ttl.Milliseconds(), 10), lockVal})
@@ -212,6 +219,12 @@ func (rca *cacheAside) setMultiLocked(
 	rca.emitLoaderDuration(time.Since(start))
 	if err != nil {
 		rca.emitLoaderErrors(len(fnKeys))
+		rca.restoreMultiValues(ctx, lockValues, savedValues)
+		return err
+	}
+	// The caller's context ended while the loader ran. Skip the write-back: it
+	// would fail for every key. Roll back as for a loader error.
+	if err := ctx.Err(); err != nil {
 		rca.restoreMultiValues(ctx, lockValues, savedValues)
 		return err
 	}

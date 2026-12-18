@@ -14,9 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GetMulti` whose caller was canceled after the loader returned counted one
   `set` error per key while Redis was healthy. The error is still returned
   to the caller. A command that fails because the caller's deadline passed
-  is still counted, and `read_fallback` is unchanged. A cancellation that
-  interrupts a command still dialing or waiting on Redis is not counted
-  either.
+  is still counted, except for the write-back described in the next entry,
+  and `read_fallback` is unchanged. A cancellation that interrupts a command
+  still dialing or waiting on Redis is not counted either.
+- `Get`, `GetMulti`, `Set`, and `SetMulti` no longer send the write-back
+  when the caller's context ended while the loader ran. Before, a deadline
+  that passed during the loader counted a `set` error for `Get`, `GetMulti`,
+  and `Set` while Redis was healthy. The call returns the context error and
+  releases its locks; `Set` and `SetMulti` restore the prior values.
+  `SetMulti` returns the context error itself in this case, not a
+  `*BatchKeyError`.
 
 ## [v0.4.2] - 2026-11-24
 

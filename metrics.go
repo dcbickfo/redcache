@@ -27,8 +27,11 @@ type Metrics interface {
 	// its context is not counted under these ops; the error is still
 	// returned to the caller. A command that fails because the caller's
 	// deadline passed is counted, since Redis may have been slow or
-	// unreachable. A cancellation that interrupts a command still dialing
-	// or waiting on Redis is not counted either.
+	// unreachable. The exception is the write-back after a loader: when
+	// the caller's context ends while the loader runs, the write-back is
+	// not sent, the call returns the context error, and no RedisError is
+	// recorded. A cancellation that interrupts a command still dialing or
+	// waiting on Redis is not counted either.
 	// "read_fallback" counts an attempted uncached retry
 	// after a clustered cached read aborted. It emits one event per uncached
 	// retry attempt, whether for one key or a batch. A polling Get or
